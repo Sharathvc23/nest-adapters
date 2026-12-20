@@ -68,8 +68,8 @@ async def test_register_then_lookup_by_capability() -> None:
 
 async def test_lookup_by_name_pattern() -> None:
     reg = SmBridgeRegistry()
-    await reg.register(_card("data-seller", name="DataSeller"))
-    await reg.register(_card("buyer", name="Buyer"))
+    await reg.register(_card("data-seller", name="DataSeller", caps=["sell_data"]))
+    await reg.register(_card("buyer", name="Buyer", caps=["buy_data"]))
 
     hits = await reg.lookup(Query(name_pattern="Data"))
     assert [c.agent_id for c in hits] == [AgentId("data-seller")]
@@ -84,6 +84,19 @@ async def test_index_exposes_every_agent_as_didkey_agentfacts() -> None:
     assert len(index) == 3
     assert all(f["id"].startswith("did:key:z") for f in index)
     assert {f["id"] for f in index} == {did_for(AgentId(a)) for a in ("a1", "a2", "a3")}
+
+
+async def test_card_without_capabilities_is_refused() -> None:
+    """NANDA AgentFacts requires at least one skill; such a card is not stored."""
+    reg = SmBridgeRegistry()
+    try:
+        await reg.register(_card("idle"))
+    except ValueError as exc:
+        assert "not expressible as NANDA AgentFacts" in str(exc)
+    else:
+        raise AssertionError("expected ValueError for a card with no capabilities")
+    assert reg.agentfacts(AgentId("idle")) is None
+    assert await reg.lookup(Query()) == []
 
 
 async def test_agentfacts_for_unknown_agent_is_none() -> None:

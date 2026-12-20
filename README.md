@@ -55,7 +55,8 @@ The reference `in_memory` registry stores a bare `AgentCard`. `sm_bridge_facts`
 (backed by `sm-bridge`) projects every registered agent to a **canonical NANDA
 `SmAgentFacts`** whose `id` is the agent's **did:key** — the same identity the
 Identity layer derives. Registration is a conformance gate (a card that isn't
-NANDA-expressible is rejected), and discovery speaks the real NANDA AgentFacts
+NANDA-expressible is rejected; AgentFacts requires at least one skill, so a card
+with no capabilities is one), and discovery speaks the real NANDA AgentFacts
 format an Orrery agent serves at `/agentfacts.json`.
 
 ### 📄 Data Facts — signed provenance + an integrity gate
@@ -64,7 +65,8 @@ unconditionally. `arp_receipts` (backed by `sm-arp`) binds every dataset to a
 signed `data_shared` receipt by its **owner's did:key**; `fetch` is an
 **integrity gate** that returns metadata only if the provenance verifies *and*
 the content hash still matches — a tampered entry raises. Access grants are
-signed `authority_granted` receipts (auditable), and "freshness" means "the
+signed `authority_granted` receipts (auditable) that name the grantee's did:key,
+the scope and an expiry (30 days unless `ArpDataFacts(grant_ttl_seconds=...)`), and "freshness" means "the
 provenance still verifies," not a wall-clock guess.
 
 ## Scenarios

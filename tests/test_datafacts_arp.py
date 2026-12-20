@@ -8,13 +8,14 @@ that the bundled scenario runs and agents access peers' datasets.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from nest_core.layers.datafacts import DataFacts
 from nest_core.types import AgentId, DataFactsUrl, DatasetMetadata
 from sm_arp.receipts import verify_receipt
 
-from nest_adapters.datafacts_arp import ArpDataFacts, content_hash
+from nest_adapters.datafacts_arp import READ_GRANT_SCOPE, ArpDataFacts, content_hash
 from nest_adapters.identity_didkey import did_for
 from nest_adapters.run import run_scenario
 
@@ -96,6 +97,32 @@ async def test_request_access_records_a_signed_grant_receipt() -> None:
     assert len(receipts) == 1
     assert verify_receipt(receipts[0]).ok
     assert receipts[0]["action"]["category"] == "authority_granted"
+
+
+async def test_grant_receipt_states_scope_grantee_and_expiry() -> None:
+    """ARP requires an authority_granted receipt to name its scope, grantee and expiry."""
+    df = ArpDataFacts(grant_ttl_seconds=3600)
+    url = await df.publish(_meta(owner="alice"))
+    grant = await df.request_access(url, AgentId("bob"))
+    receipt = df._grant_receipts[url][0]
+    payload = receipt["action"]["machine_payload"]
+    assert payload["granted_scope"] == list(READ_GRANT_SCOPE)
+    assert payload["granted_to_did"] == did_for(AgentId("bob"))
+    assert payload["dataset_url"] == str(url)
+    issued = datetime.fromisoformat(receipt["issued_at"])
+    expires = datetime.fromisoformat(payload["grant_expires_at"])
+    assert expires - issued == timedelta(hours=1)
+    assert grant.expires_at == expires.timestamp()
+
+
+def test_grant_ttl_must_be_positive() -> None:
+    for ttl in (0, -1):
+        try:
+            ArpDataFacts(grant_ttl_seconds=ttl)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected ValueError for grant_ttl_seconds={ttl}")
 
 
 # -- scenario -----------------------------------------------------------------
