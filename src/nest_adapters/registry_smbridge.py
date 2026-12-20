@@ -12,7 +12,8 @@ Two properties make this more than a reskin of the reference plugin:
 
 * **Registration is a conformance gate.** ``register`` builds the card's
   ``SmAgentFacts`` first; a card that cannot be expressed as valid NANDA
-  AgentFacts is rejected (``ValueError``), not stored.
+  AgentFacts is rejected (``ValueError``), not stored. AgentFacts requires at
+  least one skill, so a card with no capabilities is rejected.
 * **One identity per agent.** Each card's AgentFacts ``id`` is
   :func:`nest_adapters.identity_didkey.did_for` of the agent — the *same*
   did:key the ``ed25519_didkey`` identity layer derives — so the Registry and
@@ -63,7 +64,9 @@ def card_to_agentfacts(card: AgentCard) -> SmAgentFacts:
 
     Example::
 
-        facts = card_to_agentfacts(AgentCard(agent_id=AgentId("a1"), name="A1"))
+        facts = card_to_agentfacts(
+            AgentCard(agent_id=AgentId("a1"), name="A1", capabilities=["sell"])
+        )
     """
     did = did_for(card.agent_id)
     skill_urns = [_skill_urn(cap) for cap in card.capabilities]
@@ -101,7 +104,7 @@ class SmBridgeRegistry:
     Example::
 
         reg = SmBridgeRegistry()
-        await reg.register(AgentCard(agent_id=AgentId("a1"), name="A1"))
+        await reg.register(AgentCard(agent_id=AgentId("a1"), name="A1", capabilities=["sell"]))
         results = await reg.lookup(Query(capabilities=["sell"]))
     """
 

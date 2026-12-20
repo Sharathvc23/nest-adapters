@@ -14,7 +14,10 @@ bound to **signed ARP receipts**:
   receipt verifies AND the dataset's recomputed content hash still matches the
   signed commitment. A tampered entry raises — it is never silently served.
 * **request_access** issues a signed ``authority_granted`` receipt naming the
-  requester, so grants are auditable rather than ephemeral dict entries.
+  requester, so grants are auditable rather than ephemeral dict entries. ARP
+  requires such a receipt to state its scope, its grantee's did:key and an
+  expiry; a read grant lasts :data:`GRANT_TTL_SECONDS` unless the instance is
+  built with another ``grant_ttl_seconds``.
 * **verify_freshness** redefines "fresh" deterministically as *the provenance
   receipt still verifies* (the reference plugin's wall-clock hour window is
   non-deterministic and proves nothing about integrity).
@@ -34,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nest_core.types import AccessGrant, AgentId, DataFactsUrl, DatasetMetadata
@@ -45,6 +49,19 @@ from nest_adapters.identity_didkey import did_for, seed_for
 # Dataset fields hashed for the content commitment. Wall-clock timestamps are
 # excluded so the commitment is deterministic across runs.
 _VOLATILE_FIELDS = frozenset({"created_at", "updated_at"})
+
+#: How long a read grant lasts. ARP requires every ``authority_granted`` receipt to
+#: carry ``grant_expires_at``; a grant without one is malformed, not perpetual.
+GRANT_TTL_SECONDS = 30 * 24 * 3600
+
+#: The ARP action categories a read grant covers (``granted_scope``). ARP has no
+#: category for reading; a grantee that records its use of the dataset records it
+#: as ``data_shared``, and the payload's ``dataset_url`` names the one dataset.
+READ_GRANT_SCOPE = ("data_shared",)
+
+
+def _rfc3339(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _arp(owner: AgentId) -> ArpIdentity:
@@ -80,7 +97,11 @@ class ArpDataFacts:
         url = await df.publish(DatasetMetadata(name="weather", owner=AgentId("a1")))
     """
 
-    def __init__(self) -> None:
+    def __init__(self, grant_ttl_seconds: int = GRANT_TTL_SECONDS) -> None:
+        if grant_ttl_seconds <= 0:
+            msg = "grant_ttl_seconds must be positive"
+            raise ValueError(msg)
+        self._grant_ttl = timedelta(seconds=grant_ttl_seconds)
         self._datasets: dict[DataFactsUrl, DatasetMetadata] = {}
         self._provenance: dict[DataFactsUrl, dict[str, Any]] = {}
         self._commit: dict[DataFactsUrl, str] = {}
@@ -148,15 +169,26 @@ class ArpDataFacts:
             msg = f"Dataset not found: {url}"
             raise KeyError(msg)
         owner = _arp(dataset.owner)
+        grantee_did = did_for(requester)
+        issued = datetime.now(UTC).replace(microsecond=0)
+        expires = issued + self._grant_ttl
         action = build_action(
             category="authority_granted",
             human_summary=f"granted read access to {url}",
-            counterparty_did=did_for(requester),
+            counterparty_did=grantee_did,
             counterparty_label=str(requester),
-            machine_payload={"dataset_url": str(url), "tier": "read"},
+            machine_payload={
+                "granted_scope": list(READ_GRANT_SCOPE),
+                "granted_to_did": grantee_did,
+                "grant_expires_at": _rfc3339(expires),
+                "dataset_url": str(url),
+                "tier": "read",
+            },
         )
-        receipt = issue_receipt(owner, principal_did=owner.did, action=action)
-        grant = AccessGrant(url=url, grantee=requester, tier="read")
+        receipt = issue_receipt(
+            owner, principal_did=owner.did, action=action, issued_at=_rfc3339(issued)
+        )
+        grant = AccessGrant(url=url, grantee=requester, tier="read", expires_at=expires.timestamp())
         self._grants.setdefault(url, []).append(grant)
         self._grant_receipts.setdefault(url, []).append(receipt)
         return grant
